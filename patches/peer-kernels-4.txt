@@ -2,7 +2,7 @@
 # after scripts/only-stores.py had found no read from another card. Per set of kernels: how many there are, one checksum over
 # all of them, and the checksum of each one that can get an address in another card.
 ## nemochonk-tp4
-### 634 kernels and functions, all together 4d2556ca9d8e8b0239148503f0d5dee5f3360a654b475cea7561640a3947be27
+### 634 kernels and functions, all together 2fd02dadafa3f03a739bf803992f866deb9880a8a8ce595a45bcd0de717080fc
 00668328cde28a4cc206e39ec9cf129768f01d0b0421825ccfcd1896445c68fc void nano4::route_send<7>(push2::Columns, nano4::Batch, nano4::QBatch, nano4::Matrix, float const*, float, bool, bool)
 009df29ad59fd4c0aa82712420876a620976a29871317e1722f5b3addcc924a1 void nano4::down_side<6, true>(nano4::Batch, nano4::Experts, nano4::QBatch, push2::Columns)
 0266734ef2e185270d635b60d9cc7faf86b372ee94b16127e07646d8ab274f5d void nano4::receive_mix_router<5, true, true>(push4::Final, nano4::Batch, nano4::HC, nano4::NextHC, nano4::QBatch, nano4::Matrix, nano4::Matrix)
@@ -16,7 +16,6 @@
 0c7da0c9a2abeb4ef6728114bb571eb7c6e6c4a07db92b268384ab879230dea0 void nano4::down_side<8, false>(nano4::Batch, nano4::Experts, nano4::QBatch, push2::Columns)
 0cadc5fc3fbf52e19c65dbc44ee33ffc5101f8c13548228adbebf1751754b711 void nano4::early_route<4>(nano4::Batch, float const*, float, bool, bool, bool, nano4::Relay)
 0cf864f6764ff8d77793997dd16df4dfc8756c2dec8d70aa49d278c4fd8ba1c6 bool push4::Final::reduce_rows<4u, void>(float*, unsigned int, unsigned int, void*) const
-0d3ca2da95cde99a67edfb2620f5e964a80e6a392d546434712a6fd83366244a bool push4::Final::reduce_rows<3u, void>(float*, unsigned int, unsigned int, void*) const
 0d67830e747d86901e93509843db902f247bba32544d1dd22301861a1b1ca79b void nano4::down_side<5, true>(nano4::Batch, nano4::Experts, nano4::QBatch, push2::Columns)
 0d69515ef6b7f2cb856d663ca0169231215a09deb8a85184d7ae9514635dd7f3 void nano4::receive_mix_router<3, true, true>(push4::Final, nano4::Batch, nano4::HC, nano4::NextHC, nano4::QBatch, nano4::Matrix, nano4::Matrix)
 0eeb184cd22ac71eac2e3dbea2048650ece2e79442f632a018a0dccd35628bec void nano4::down_side<7, true>(nano4::Batch, nano4::Experts, nano4::QBatch, push2::Columns)
@@ -103,6 +102,7 @@
 827199214463074ebe4fc83e29d17956820ba065ed6b58c8f564d57ccfd6d023 void nano4::post_two<(nano4::Post)0, false, true>(push4::Final, push2::Inbox*, nano4::Batch, nano4::HC, nano4::NextHC, nano4::NextHC, nano4::QBatch, nano4::Matrix, nano4::Matrix, float const*)
 89c9115b78b9655d71656d76db400d32a92292fe18c5f4bfa4986cabdb7018d1 void nano4::project_send<2, true, false, true, true>(nano4::Publish, std::conditional<true, nano4::BackWeights, nano4::Matrix>::type, signed char const*, float const*, float const*, float*)
 8a2b02f368c40a420c97dd125c010acfd5a57ebbf60d9855aa12f6bf03a7673d void nano4::project_send<4, true, false, false, false>(nano4::Publish, std::conditional<false, nano4::BackWeights, nano4::Matrix>::type, signed char const*, float const*, float const*, float*)
+8b017c209b7d7237953fcfb9f155c8c291d04f713e0d4c989d0da6e020e8f9e5 bool push4::Final::reduce_rows<2u, void>(float*, unsigned int, unsigned int, void*) const
 8b3ce7e98e5949e958db1603743e2a576a8b7c30849f734da11957433441ec90 void nano4::receive_mix_router<2, true, false>(push4::Final, nano4::Batch, nano4::HC, nano4::NextHC, nano4::QBatch, nano4::Matrix, nano4::Matrix)
 8ca9ec34d1e3876631986d12fb08abb5800a55ad090b26f26869f4dd5411d361 void nano4::project_send<5, false, true, false, false>(nano4::Publish, std::conditional<false, nano4::BackWeights, nano4::Matrix>::type, signed char const*, float const*, float const*, float*)
 8cbfa01c1a5fea2b9443c0f00d70f188b464e1effacd7ef878d368317fab939b void nano4::project_send<5, false, false, false, false>(nano4::Publish, std::conditional<false, nano4::BackWeights, nano4::Matrix>::type, signed char const*, float const*, float const*, float*)
@@ -119,7 +119,6 @@
 9e02c2fcd33e5a20624d8883526298a7946cc1409a2f49f9e8e103da1306e930 void nano4::ahead_post<2, (nano4::Post)2, true, false>(push4::Final, push2::Inbox*, nano4::Batch, nano4::HC, nano4::NextHC, nano4::NextHC, nano4::QBatch, nano4::Matrix, nano4::Matrix, float const*)
 9e6ed5961a32deea4bcf3274d5a343772a0366903ac94edaedfefd895ec972dd void nano4::project_send<1, false, true, false, false>(nano4::Publish, std::conditional<false, nano4::BackWeights, nano4::Matrix>::type, signed char const*, float const*, float const*, float*)
 a2b75dc3185be1a322960a9a5f9e20e9b192b253873c9ca099c9229d9d37e1db void nano4::project_send<3, true, false, false, true>(nano4::Publish, std::conditional<false, nano4::BackWeights, nano4::Matrix>::type, signed char const*, float const*, float const*, float*)
-a32b5185ab1698bd5f27ebb030c94f5c0b97a31b319b728e8d4a9321af667396 bool push4::Final::reduce_rows<2u, void>(float*, unsigned int, unsigned int, void*) const
 a4337741ef15898a6bb1bf59e3859e7fade9e356b258fe42bfcbbf99581bb9e9 void nano4::mixer_front<2, true, early::Tx>(nano4::Batch, nano4::QBatch, nano4::QBatch, nano4::Matrix, nano4::Matrix, nano4::Matrix, early::Tx)
 a515389e721975649384fe56789b5d53b52310657bf9efb88b4aa4b1261b4fc5 void nano4::down_side<6, false>(nano4::Batch, nano4::Experts, nano4::QBatch, push2::Columns)
 a539a684d223bdc07d615123a3259ce1a5d7c8aa85c4b3f3bc93485ed85c1f05 void nano4::mixer_front<3, false, early::Tx>(nano4::Batch, nano4::QBatch, nano4::QBatch, nano4::Matrix, nano4::Matrix, nano4::Matrix, early::Tx)
@@ -137,6 +136,7 @@ ad008903cd80917eb5cf58ef17a018f5969515669c1fcff0341bf2dc4ad4f17a void nano4::ear
 ae10d9ab51775c3c547258a91fccabed60612ba541d18de6a63cea7c64a64ddb pfwire::publish(unsigned int volatile*, unsigned int, push2::Status*)
 aee3415505339e88f27394513ed1e7a0307aea1dc6427c34c2b94a4ab60d3399 void nano4::project_send<8, true, false, false, true>(nano4::Publish, std::conditional<false, nano4::BackWeights, nano4::Matrix>::type, signed char const*, float const*, float const*, float*)
 b31f1fab78be40f065261ff98a66303eaaf5c3d253c22302445166574216c17b void nano4::receive_routed_down<5, true>(push4::Final, nano4::Batch, nano4::NextHC, float const*, nano4::QBatch, nano4::Matrix)
+b3235a98cf54d18b6aa98a98dc4aa1cefc2b9747ba5dfa7885cc0d1e86820469 bool push4::Final::reduce_rows<3u, void>(float*, unsigned int, unsigned int, void*) const
 b378f1d6e22e7b2afbb2b2e33ea45fc2f4afc1a6516b5f307e1b700d61fd5dac pfwire::copy_words(unsigned int volatile*, unsigned int const*, int, push2::Status*)
 b3f3d1ff2077c4494e0d806d406da19ccce61b054bc8b35f83cda16cb2c810b1 void nano4::project_send<6, true, false, false, false>(nano4::Publish, std::conditional<false, nano4::BackWeights, nano4::Matrix>::type, signed char const*, float const*, float const*, float*)
 b7fa988f5c969c57bd60b5f59750b441300d3f381a1ed4ffec3f208e5e69a272 void nano4::project_send<6, true, false, true, false>(nano4::Publish, std::conditional<true, nano4::BackWeights, nano4::Matrix>::type, signed char const*, float const*, float const*, float*)

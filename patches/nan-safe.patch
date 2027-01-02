@@ -1,0 +1,27 @@
+diff --git a/quartz/arch/nemochonk/nc_kernels.h b/quartz/arch/nemochonk/nc_kernels.h
+index 953abca..16292a1 100644
+--- a/quartz/arch/nemochonk/nc_kernels.h
++++ b/quartz/arch/nemochonk/nc_kernels.h
+@@ -3857,6 +3857,12 @@ __device__ __forceinline__ void nc_select_held(const float * sc, int32_t * dst,
+         float low = v[0], high = v[0];
+         #pragma unroll
+         for (int j = 1; j < Hold; ++j) { low = fminf(low, v[j]); high = fmaxf(high, v[j]); }
++        // NaN has no bin. A range that is infinite or NaN itself makes scale 0: all keys share one bin, and the row is
++        // selected by their bits instead.
++        bool nan = false;
++        #pragma unroll
++        for (int j = 0; j < Hold; j += 2) nan |= __builtin_isunordered(v[j], v[j + 1]);
++        if (nan) high = INFINITY;
+         #pragma unroll
+         for (int off = 1; off < 64; off <<= 1) { low = fminf(low, NC_XOR(low, off, 64)); high = fmaxf(high, NC_XOR(high, off, 64)); }
+         if (!lane) { s_wave[wave] = __float_as_uint(low); s_wave[8 + wave] = __float_as_uint(high); }
+@@ -3865,7 +3871,8 @@ __device__ __forceinline__ void nc_select_held(const float * sc, int32_t * dst,
+         for (int w = 0; w < 8; ++w) { low = fminf(low, __uint_as_float(s_wave[w])); high = fmaxf(high, __uint_as_float(s_wave[8 + w])); }
+         const float range = high - low, scale = range > 0.0f && range < 1e30f ? 4095.0f / range : 0.0f;
+         // Never falls as the score rises, whatever the rounding: a higher bin holds only higher scores.
+-        auto bin = [&](float f) { return (uint32_t) min(4095, max(0, (int) ((f - low) * scale))); };
++        // Limited before the conversion: for a tiny range scale is infinite, and infinity has no integer.
++        auto bin = [&](float f) { return (uint32_t) fminf(4095.0f, fmaxf(0.0f, (f - low) * scale)); };
+         #pragma unroll
+         for (int j = 0; j < Hold; ++j) atomicAdd(&hist[bin(v[j])], lo + j < hi ? 1u : 0u);
+         __syncthreads();

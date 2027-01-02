@@ -58,12 +58,14 @@ git -C "$out/quartz-src" apply --whitespace=error "$here/patches/fast-index.patc
 git -C "$out/quartz-src" apply --whitespace=error "$here/patches/keep-text.patch"          # a stopped request keeps what was read, and the way back stays short
 git -C "$out/quartz-src" apply --whitespace=error "$here/patches/keep-text-safe.patch"     # the same, also when the memory of the computer runs out
 git -C "$out/quartz-src" apply --whitespace=error "$here/patches/fast-reading.patch"       # long texts: the important positions in two reads instead of five while reading
+git -C "$out/quartz-src" apply --whitespace=error "$here/patches/nan-safe.patch"           # the same choice of positions, also when a score is not a number
 
 bin=$rocm/llvm/bin
 cc=$bin/clang++
 if [[ ! -x $cc ]]; then cc=$(ls "$bin"/clang-[0-9]* | head -n 1); fi
 # The set of kernels we measured. docs/TUNING.md says what each one does.
 kernels=(-DQZ_TP2_{AB_TEST,ZUGLEICH,FEST,UP32,WAHL,DPP,DOWN5,SLOT32}=1 -DQZ_LOAD_Q8=1 -DQZ_TP2_VORWEG=7 -DQZ_TP2_MARKE=1 -DQZ_PF_SKALAR=64)
+# No -ffast-math: the compiler would leave out the checks for NaN (patches/nan-safe.patch).
 flags=(-x hip "--rocm-path=$rocm" "--hip-path=$rocm" --offload-arch=gfx906
        -std=c++17 -fPIC -fno-strict-aliasing -ffunction-sections -pthread -DQZ_NC=2 "${kernels[@]}" -Iquartz -Ithird_party -Ithird_party/llama-unicode -I"$rocm/include")
 if [[ -n $version ]]; then flags+=("--hip-version=$version"); fi      # some ROCm packages lack the version file the compiler looks for
