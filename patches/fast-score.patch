@@ -1,16 +1,42 @@
 diff --git a/quartz/arch/nemochonk/nc_engine.h b/quartz/arch/nemochonk/nc_engine.h
-index 2263fef..628a944 100644
+index 2263fef..3f33468 100644
 --- a/quartz/arch/nemochonk/nc_engine.h
 +++ b/quartz/arch/nemochonk/nc_engine.h
-@@ -3953,6 +3953,17 @@ struct nc_engine {
+@@ -566,6 +566,7 @@ struct nc_engine {
+     bool a_q8[TP] = {};                           // the last gemm input sits in pf_Ag, not in a_bf16
+     unsigned graph_sums[nc_card::decode_modes]{};
+     bool enable_graph[2]{}, local_score = false;
++    bool score_blas_known = false;
+     bool index4 = exact_one("QZ_TP2_INDEX4");   // while reading: index scores with our own kernel, not with rocBLAS
+     bool walk = exact_one("QZ_NC_WALK");   // decode steps score the keys up to the position, not up to the capacity
+     static constexpr int LONGEST = 262144;
+@@ -1005,6 +1006,14 @@ struct nc_engine {
+         if (getenv("QZ_NO_GRAPHS") && atoi(getenv("QZ_NO_GRAPHS")))
+             enable_graph[0] = enable_graph[1] = false;
+         local_score = enable_graph[1] || exact_one("QZ_TP2_SCORE");
++        char rb_version[64] = {};
++        score_blas_known = rocblas_get_version_string(rb_version, sizeof rb_version) == rocblas_status_success
++            && !strcmp(rb_version, "5.8.0.d8756483") && !getenv("ROCBLAS_USE_HIPBLASLT")
++            && !getenv("ROCBLAS_TENSILE_LIBPATH") && !getenv("ROCBLAS_TENSILE_GEMM_OVERRIDE_PATH")
++            && !getenv("TENSILE_SOLUTION_INDEX") && !getenv("TENSILE_TAM_SELECTION_ENABLE")
++            && !getenv("TENSILE_EXPERIMENTAL_SELECTION") && !getenv("TENSILE_NAIVE_SEARCH") && !getenv("TENSILE_METRIC");
++        if (trial.fastscore && !trial.scoreall && !score_blas_known)
++            fprintf(stderr, "TP2: unverified rocBLAS version or selection settings. fastscore stays off\n");
+ #endif
+         qz_gguf g;
+         if (!g.open(path)) return false;
+@@ -3953,6 +3962,20 @@ struct nc_engine {
                          } else if (K.rb) {
                              const int n_iq = len * hp.idx_n_head * hp.idx_head_dim;
                              k_nc_f32_to_f16<<<((n_iq >> 2) + 255) / 256, 256, 0, K.st>>>(K.idx_q, (__half *) K.a_bf16, n_iq);
 +#if QZ_NC == 2
-+                            uint32_t * const iq_scalar = (uint32_t *) (K.a_bf16 + n_iq);   // behind the plain ones, a quarter of the buffer at most
++                            uint32_t * const iq_scalar = (uint32_t *) (K.a_bf16 + n_iq);   // behind the plain ones, space for the same rows rounded up to eight
 +                            const bool own_scores = trial.fastscore && !index4 && hp.idx_n_head == 4 && hp.idx_head_dim == 128
-+                                && (trial.scoreall || p0_mb + len >= SAME_KEYS);
-+                            if (own_scores) k_nc_score_queries<<<dim3((len + 3) / 4, 4), 256, 0, K.st>>>(K.idx_q, iq_scalar, len);
++                                && (trial.scoreall || (score_blas_known && p0_mb + len >= SAME_KEYS));
++                            if (own_scores) {
++                                k_nc_score_queries<<<dim3(2 * ((len + 7) / 8), 4), 256, 0, K.st>>>(K.idx_q, iq_scalar, len);
++                                NC_CHECK(hipGetLastError());
++                            }
 +                            const auto own_score = [&](int at, int rows) {
 +                                if (!own_scores || trial.scoreall) return own_scores;
 +                                for (int s0 = 0; s0 < rows; s0 += dots) if (!nc_score_same(p0_mb + at + std::min(s0 + dots, rows))) return false;
@@ -20,7 +46,7 @@ index 2263fef..628a944 100644
                              const __half * iq_f16 = (const __half *) K.a_bf16;
                              const int B_Q = score_rows();
                              float * scores_strip = K.dsa_scores;
-@@ -3962,6 +3973,13 @@ struct nc_engine {
+@@ -3962,6 +3985,14 @@ struct nc_engine {
                                  const int nb = std::min(B_Q, len - r0);
                                  if (p0_mb + r0 + nb <= hp.idx_top_k) continue;
                                  const int ldc = (p0_mb + r0 + nb + 63) & ~63;
@@ -29,21 +55,22 @@ index 2263fef..628a944 100644
 +                                    const int n = p0_mb + r0 + nb;
 +                                    k_nc_read_score<<<dim3((nb + SCORE_ROWS - 1) / SCORE_ROWS, (n + SCORE_KEYS - 1) / SCORE_KEYS), 512, 0, K.st>>>(
 +                                        iq_scalar + (size_t) r0 * 256, K.idx_w + (size_t) r0 * hp.idx_n_head, K.ikc[il], scores_strip, n, ldc, nb);
++                                    NC_CHECK(hipGetLastError());
 +                                } else
 +#endif
                                  if (index4) {   // four queries per wave instead of the rocBLAS product, full FP32 sums
                                      nano4::index4<<<dim3((p0_mb + r0 + nb + 127) / 128, (nb + 3) / 4), 256, 0, K.st>>>(
                                          K.idx_q + (size_t) r0 * hp.idx_n_head * hp.idx_head_dim, K.idx_w + (size_t) r0 * hp.idx_n_head,
 diff --git a/quartz/arch/nemochonk/nc_host.h b/quartz/arch/nemochonk/nc_host.h
-index 6bd5241..59fa407 100644
+index 6bd5241..0d9c8c7 100644
 --- a/quartz/arch/nemochonk/nc_host.h
 +++ b/quartz/arch/nemochonk/nc_host.h
 @@ -48,6 +48,8 @@ struct trial_set {
      bool ends = false;       // server: a prefix snapshot at the end of every prompt chunk
      bool fastindex = false;  // decode, 1 or 2 rows: the index in three launches (nc_index_fast.h), same bits
      bool readindex = false;  // reading beyond 16,384 positions: choose the important ones in two reads instead of five, same list
-+    bool fastscore = false;  // reading: the scores of the index in one launch of our own, where rocBLAS gives the same bits
-+    bool scoreall = false;   // the same for short and odd lengths too: rocBLAS rounds differently there, so words can change
++    bool fastscore = false;  // one scoring launch per strip where the stock rocBLAS uses the same rounding
++    bool scoreall = false;   // skip length and rocBLAS checks on this path, so words can change
      bool topkpos = false;    // decode: choose the wide top-k by position, not by capacity
      bool woq8 = false;       // TP2 prefill: fuse GDP output norm with Q8 quant for wo
      bool dhead = false;      // TP2 draft: score only the reordered draft rows of output.weight
@@ -66,7 +93,7 @@ index 6bd5241..59fa407 100644
                                               // 23.12.2026: reads a sixth faster; with SLOT32 and DICHT32 closer to the exact path than the list
                                               // before (19 texts, 15201 positions: 223 instead of 274 other winners).
 diff --git a/quartz/arch/nemochonk/nc_kernels.h b/quartz/arch/nemochonk/nc_kernels.h
-index 953abca..3e87bfa 100644
+index 16292a1..2432335 100644
 --- a/quartz/arch/nemochonk/nc_kernels.h
 +++ b/quartz/arch/nemochonk/nc_kernels.h
 @@ -3781,6 +3781,7 @@ __global__ void __launch_bounds__(256) k_nc_zero_words(uint32_t * g, int n) {
@@ -79,27 +106,27 @@ index 953abca..3e87bfa 100644
  // The top_k largest scores of a row: all strict winners, then the earliest ties, each in the order of their
 diff --git a/quartz/arch/nemochonk/nc_read_score.h b/quartz/arch/nemochonk/nc_read_score.h
 new file mode 100644
-index 0000000..a96a61c
+index 0000000..8db687e
 --- /dev/null
 +++ b/quartz/arch/nemochonk/nc_read_score.h
 @@ -0,0 +1,73 @@
-+// The scores of the index while reading, in one launch instead of two: the product of rocBLAS and k_nc_dsa_reduce4
-+// together, without the four products per score in the card's memory. Every sum runs over the 64 pairs of a key in
++// After packing the queries, one launch per strip combines the rocBLAS products and k_nc_dsa_reduce4
++// without storing the four products per score in the card's memory. Every sum runs over the 64 pairs of a key in
 +// their order with v_dot2_f32_f16 and is rounded to FP16 before the heads are added, as in the fast rocBLAS kernels,
-+// so the scores are the same bit for bit. rocBLAS only takes those for an even number of keys from about 8,800 on.
-+// Otherwise it rounds after every product instead of every second one, and needs twice as long.
++// so the rounding matches on that path. The choice depends on both the number of keys and the number of rows.
++// For example, at 8,832 keys rocBLAS still rounds after every product for 2 rows, but uses pairs for 64 rows.
 +//   the queries come from scalar registers, the same for all 64 lanes: k_nc_score_queries puts them in that order
-+//   the keys are read once per 64 rows, a whole block at a time, and wait in local memory
++//   each block stages a tile of keys for up to 64 rows in local memory, repeating the last key to fill the tile
 +#pragma once
 +
 +typedef uint32_t nc_sixteen __attribute__((ext_vector_type(16)));
 +typedef const __attribute__((address_space(4))) nc_sixteen * nc_scalar_sixteen;   // constant memory: scalar loads
 +static constexpr int SCORE_ROWS = 64, SCORE_KEYS = 64;                            // per block of 512
-+// Does rocBLAS 5.8 take a v_dot2_f32_f16 kernel for this many keys? Then both give the same bits.
-+static constexpr int SAME_KEYS = 8832;
++// Checked on gfx906 for products of up to 64 rows, as the engine asks for them, with the tables of this rocBLAS version.
++static constexpr int SAME_KEYS = 8850;
 +inline bool nc_score_same(int keys) { return keys >= SAME_KEYS && keys % 2 == 0; }
 +
-+// Queries [m][4 heads][128] FP32 -> [m / 4][64 pairs][4 rows][4 heads] FP16 pairs. Grid: dim3((m + 3) / 4, 4), block: 256
++// Queries [m][4 heads][128] FP32 -> [2 * ceil(m / 8)][64 pairs][4 rows][4 heads] FP16 pairs. Grid: dim3(2 * ((m + 7) / 8), 4), block: 256
 +__global__ void __launch_bounds__(256) k_nc_score_queries(const float * __restrict__ iq, uint32_t * __restrict__ out, int m) {
 +    const int i = (int) blockIdx.y * 256 + threadIdx.x, row = (int) blockIdx.x * 4 + ((i >> 2) & 3);
 +    __half2 v = __floats2half2_rn(0.0f, 0.0f);
@@ -111,11 +138,11 @@ index 0000000..a96a61c
 +}
 +
 +// Scores [nb][ldc] of nb rows for the keys 0 to n - 1, 8 rows per wave.
-+// Grid: dim3((nb + 63) / 64, (n + 63) / 64), block: 512. iq: from k_nc_score_queries, from a row that is a multiple of 4
++// Grid: dim3((nb + 63) / 64, (n + 63) / 64), block: 512. iq: from k_nc_score_queries, starting at a multiple of 8 rows
 +__global__ void __launch_bounds__(512) k_nc_read_score(
 +        const uint32_t * __restrict__ iq, const float * __restrict__ iw,   // [nb][4] (already scaled by 1/sqrt(512))
 +        const __half * __restrict__ ikc, float * __restrict__ scores, int n, int ldc, int nb) {
-+    __shared__ uint4 s_key[16][SCORE_KEYS];   // eight values of a key each, part l of key k at k + l: no two lanes on one bank
++    __shared__ uint4 s_key[16][SCORE_KEYS];   // eight values each, part l of key k at (k + l) modulo 64
 +    const int tid = threadIdx.x, lane = tid & 63, p0 = (int) blockIdx.y * SCORE_KEYS;
 +    const int first = (int) blockIdx.x * SCORE_ROWS + __builtin_amdgcn_readfirstlane(tid >> 6) * 8;
 +    const uint4 * keys = (const uint4 *) ikc;
@@ -156,3 +183,16 @@ index 0000000..a96a61c
 +        scores[(size_t) (first + r) * ldc + p] = fmaf(d[3], w[3], fmaf(d[2], w[2], fmaf(d[0], w[0], d[1] * w[1])));
 +    }
 +}
+diff --git a/tests/nemochonk-tp2.cpp b/tests/nemochonk-tp2.cpp
+index ff14288..2897295 100644
+--- a/tests/nemochonk-tp2.cpp
++++ b/tests/nemochonk-tp2.cpp
+@@ -343,6 +343,8 @@
+             const auto &b = variant.bits;
+             model.set_variant(b[0] == '1', b[1] == '1', b[2] == '1', b[3] == '1', b[4] == '1');
+             model.trial = variant.trial;
++            if (model.trial.fastscore && !model.trial.scoreall && !model.score_blas_known)
++                fprintf(stderr, "TP2: %s: unverified rocBLAS version or selection settings. fastscore stays off\n", variant.name.c_str());
+             model.link.bf16 = b[5] == '1';
+             model.fast_experts = b.size() > 6 && b[6] == '1'; // E
+             model.fast_mixer = b.size() > 7 && b[7] == '1'; // M

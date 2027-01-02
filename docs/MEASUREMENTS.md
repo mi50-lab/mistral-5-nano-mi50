@@ -152,7 +152,7 @@ After each text the server wrote one answer without and one with randomness, up 
 
 ¹ Average of two runs in opposite order, the others were measured once.
 
-On 2 January [the scores in one launch](TUNING.md#reading-on-two-cards) followed. Same machine, the same program with and without `fastscore`, both with `readindex`:
+On 2 January [the scores in one launch](TUNING.md#reading-on-two-cards) were timed on the same machine. The same program ran with and without `fastscore`, always with `readindex`. These figures come from PR #8, before the threshold was raised from 8,832 to 8,850 keys.
 
 | Tokens | Before | Now | Before, t/s | Now, t/s | |
 |---:|---:|---:|---:|---:|---:|
