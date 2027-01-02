@@ -115,10 +115,13 @@ Both cards score every key and choose the 2,048 best on their own, so this time 
 | ✅ | Weights through scalar registers when at least 64 groups share them, and a fixed order of the kernels in memory ³ | `QZ_PF_SKALAR` | +0.9 % |
 | ✅ | Another [order of instructions](#the-order-of-instructions) in the reading kernels, 27 December | | +4.8 % |
 | ✅ | The important positions of long texts in two reads of the scores instead of five, 30 December ⁴ | `readindex` | the same up to 16,384 tokens; +0.7 % at 20,000; +4 % at 64,000; +6 % at 105,000; +9 % at 163,000; +12 % at 247,000 |
+| ✅ | The scores of the index in one launch of our own instead of a rocBLAS product and a reduction, 2 January ⁵ | `fastscore` | the same up to 8,000 tokens; +0.8 % at 20,000; +2 % at 64,000; +3 % at 105,000; +4 % at 163,000; +6 % at 254,000 |
 
 ³ The order (`patches/kernel-order-2.txt`) follows the path of one token. It does not make the kernels faster. It keeps new kernels from moving the old ones around, which alone can change the speed by about 1 %.
 
 ⁴ Whole texts read from the beginning, on two unflashed MI50 at 130 W: [MEASUREMENTS](MEASUREMENTS.md#reading-long-texts). While reading, every row chooses its 2,048 best scores. Beyond 16,384 positions a row no longer fits in the registers, and the former kernel read it five times, with one block per compute unit. Now the first read fills a histogram. The second collects every score from the bin of the last winner upwards in local memory, and the rest happens there. With 34 instead of 101 registers three blocks share a compute unit. The list is the same, in the same order. If more than 1,024 keys share the last bin, the block divides it by the bits of the keys: slower, but still exact. Shorter rows keep the former kernel, which is faster there.
+
+⁵ On top of `readindex`, same conditions: [MEASUREMENTS](MEASUREMENTS.md#reading-long-texts). rocBLAS wrote four products per score into the card's memory, and a second kernel read them back. The new kernel keeps them in registers, takes the queries from scalar registers and reads the keys once per 64 rows. The scores are the same bit for bit, but only where rocBLAS takes its fast kernels. In the rocBLAS 5.8.0 from `get-rocm.sh` these are the even numbers of keys from 8,832 on. Everywhere else it rounds after every product instead of every second one, so the engine keeps rocBLAS there. The switch `scoreall` uses the new kernel for all lengths. It is off, because the words can change
 
 ¹ These round differently from the kernels we had before. All of them together are closer to the exact path: [MEASUREMENTS](MEASUREMENTS.md#how-exact-is-it).
 

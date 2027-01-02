@@ -152,6 +152,22 @@ After each text the server wrote one answer without and one with randomness, up 
 
 ¹ Average of two runs in opposite order, the others were measured once.
 
+On 2 January [the scores in one launch](TUNING.md#reading-on-two-cards) followed. Same machine, the same program with and without `fastscore`, both with `readindex`:
+
+| Tokens | Before | Now | Before, t/s | Now, t/s | |
+|---:|---:|---:|---:|---:|---:|
+| 3,788 | 1.97 s | 1.97 s | 1,924 | 1,921 | the same |
+| 7,522 | 3.52 s | 3.52 s | 2,138 | 2,136 | the same |
+| 20,560 | 9.73 s | 9.65 s | 2,114 | **2,130** | +0.8 % |
+| 63,729 | 30.79 s | 30.20 s | 2,070 | **2,110** | +1.9 % |
+| 104,829 | 53.72 s | 52.20 s | 1,951 | **2,008** | +2.9 % |
+| 163,218 ² | 86.99 s | 83.40 s | 1,876 | **1,957** | +4.3 % |
+| 253,756 ² | 146.53 s | 138.09 s | 1,732 | **1,838** | +6.1 % |
+
+A new message of 11,000 to 13,000 tokens in a chat that was read before: +2.7 to +3.6 % after 63,000 tokens, +7.0 to +7.6 % after 163,000. All answers had the same words with both.
+
+² Measured once, the others at least twice.
+
 ### Two long chats at once
 
 Both chats write 800 tokens about different texts that the server has read before. Tokens per second of both together, including the end of the text, which has to be read again:

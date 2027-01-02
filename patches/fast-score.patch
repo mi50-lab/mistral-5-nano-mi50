@@ -1,0 +1,158 @@
+diff --git a/quartz/arch/nemochonk/nc_engine.h b/quartz/arch/nemochonk/nc_engine.h
+index 2263fef..628a944 100644
+--- a/quartz/arch/nemochonk/nc_engine.h
++++ b/quartz/arch/nemochonk/nc_engine.h
+@@ -3953,6 +3953,17 @@ struct nc_engine {
+                         } else if (K.rb) {
+                             const int n_iq = len * hp.idx_n_head * hp.idx_head_dim;
+                             k_nc_f32_to_f16<<<((n_iq >> 2) + 255) / 256, 256, 0, K.st>>>(K.idx_q, (__half *) K.a_bf16, n_iq);
++#if QZ_NC == 2
++                            uint32_t * const iq_scalar = (uint32_t *) (K.a_bf16 + n_iq);   // behind the plain ones, a quarter of the buffer at most
++                            const bool own_scores = trial.fastscore && !index4 && hp.idx_n_head == 4 && hp.idx_head_dim == 128
++                                && (trial.scoreall || p0_mb + len >= SAME_KEYS);
++                            if (own_scores) k_nc_score_queries<<<dim3((len + 3) / 4, 4), 256, 0, K.st>>>(K.idx_q, iq_scalar, len);
++                            const auto own_score = [&](int at, int rows) {
++                                if (!own_scores || trial.scoreall) return own_scores;
++                                for (int s0 = 0; s0 < rows; s0 += dots) if (!nc_score_same(p0_mb + at + std::min(s0 + dots, rows))) return false;
++                                return true;
++                            };
++#endif
+                             const __half * iq_f16 = (const __half *) K.a_bf16;
+                             const int B_Q = score_rows();
+                             float * scores_strip = K.dsa_scores;
+@@ -3962,6 +3973,13 @@ struct nc_engine {
+                                 const int nb = std::min(B_Q, len - r0);
+                                 if (p0_mb + r0 + nb <= hp.idx_top_k) continue;
+                                 const int ldc = (p0_mb + r0 + nb + 63) & ~63;
++#if QZ_NC == 2
++                                if (own_score(r0, nb)) {
++                                    const int n = p0_mb + r0 + nb;
++                                    k_nc_read_score<<<dim3((nb + SCORE_ROWS - 1) / SCORE_ROWS, (n + SCORE_KEYS - 1) / SCORE_KEYS), 512, 0, K.st>>>(
++                                        iq_scalar + (size_t) r0 * 256, K.idx_w + (size_t) r0 * hp.idx_n_head, K.ikc[il], scores_strip, n, ldc, nb);
++                                } else
++#endif
+                                 if (index4) {   // four queries per wave instead of the rocBLAS product, full FP32 sums
+                                     nano4::index4<<<dim3((p0_mb + r0 + nb + 127) / 128, (nb + 3) / 4), 256, 0, K.st>>>(
+                                         K.idx_q + (size_t) r0 * hp.idx_n_head * hp.idx_head_dim, K.idx_w + (size_t) r0 * hp.idx_n_head,
+diff --git a/quartz/arch/nemochonk/nc_host.h b/quartz/arch/nemochonk/nc_host.h
+index 6bd5241..59fa407 100644
+--- a/quartz/arch/nemochonk/nc_host.h
++++ b/quartz/arch/nemochonk/nc_host.h
+@@ -48,6 +48,8 @@ struct trial_set {
+     bool ends = false;       // server: a prefix snapshot at the end of every prompt chunk
+     bool fastindex = false;  // decode, 1 or 2 rows: the index in three launches (nc_index_fast.h), same bits
+     bool readindex = false;  // reading beyond 16,384 positions: choose the important ones in two reads instead of five, same list
++    bool fastscore = false;  // reading: the scores of the index in one launch of our own, where rocBLAS gives the same bits
++    bool scoreall = false;   // the same for short and odd lengths too: rocBLAS rounds differently there, so words can change
+     bool topkpos = false;    // decode: choose the wide top-k by position, not by capacity
+     bool woq8 = false;       // TP2 prefill: fuse GDP output norm with Q8 quant for wo
+     bool dhead = false;      // TP2 draft: score only the reordered draft rows of output.weight
+@@ -89,6 +91,8 @@ struct trial_set {
+         if (name == "ends") return ends = true;
+         if (name == "fastindex") return fastindex = true;
+         if (name == "readindex") return readindex = true;
++        if (name == "fastscore") return fastscore = true;
++        if (name == "scoreall") return fastscore = scoreall = true;
+         if (name == "topkpos") return topkpos = true;
+         if (name == "woq8") return woq8 = true;
+         if (name == "dhead") return dhead = true;
+@@ -117,7 +121,7 @@ struct trial_set {
+     }
+     // Accepted on 22.12.2026 with depth 1 and Q8: same words as the plain path on every tested text.
+     static constexpr const char * standard = "pf8,packed,woq8,wyscan,fp4fast,argmax64,rmsslice,uppair,vup,vdown,vgemv,"
+-                                             "dhead,vdec,actq8,gselect,hcq8,vup2,vdownlds,topkpos,fastindex,readindex,ends,rbf16,"
++                                             "dhead,vdec,actq8,gselect,hcq8,vup2,vdownlds,topkpos,fastindex,readindex,fastscore,ends,rbf16,"
+                                              "top64,"      // 26.12.2026: sampled steps, same words, +12 %
+                                              // 23.12.2026: reads a sixth faster; with SLOT32 and DICHT32 closer to the exact path than the list
+                                              // before (19 texts, 15201 positions: 223 instead of 274 other winners).
+diff --git a/quartz/arch/nemochonk/nc_kernels.h b/quartz/arch/nemochonk/nc_kernels.h
+index 953abca..3e87bfa 100644
+--- a/quartz/arch/nemochonk/nc_kernels.h
++++ b/quartz/arch/nemochonk/nc_kernels.h
+@@ -3781,6 +3781,7 @@ __global__ void __launch_bounds__(256) k_nc_zero_words(uint32_t * g, int n) {
+ #include "nc_index_fast.h"
+ #if QZ_NC == 2
+ #include "nc_index_read.h"
++#include "nc_read_score.h"
+ #endif
+ 
+ // The top_k largest scores of a row: all strict winners, then the earliest ties, each in the order of their
+diff --git a/quartz/arch/nemochonk/nc_read_score.h b/quartz/arch/nemochonk/nc_read_score.h
+new file mode 100644
+index 0000000..a96a61c
+--- /dev/null
++++ b/quartz/arch/nemochonk/nc_read_score.h
+@@ -0,0 +1,73 @@
++// The scores of the index while reading, in one launch instead of two: the product of rocBLAS and k_nc_dsa_reduce4
++// together, without the four products per score in the card's memory. Every sum runs over the 64 pairs of a key in
++// their order with v_dot2_f32_f16 and is rounded to FP16 before the heads are added, as in the fast rocBLAS kernels,
++// so the scores are the same bit for bit. rocBLAS only takes those for an even number of keys from about 8,800 on.
++// Otherwise it rounds after every product instead of every second one, and needs twice as long.
++//   the queries come from scalar registers, the same for all 64 lanes: k_nc_score_queries puts them in that order
++//   the keys are read once per 64 rows, a whole block at a time, and wait in local memory
++#pragma once
++
++typedef uint32_t nc_sixteen __attribute__((ext_vector_type(16)));
++typedef const __attribute__((address_space(4))) nc_sixteen * nc_scalar_sixteen;   // constant memory: scalar loads
++static constexpr int SCORE_ROWS = 64, SCORE_KEYS = 64;                            // per block of 512
++// Does rocBLAS 5.8 take a v_dot2_f32_f16 kernel for this many keys? Then both give the same bits.
++static constexpr int SAME_KEYS = 8832;
++inline bool nc_score_same(int keys) { return keys >= SAME_KEYS && keys % 2 == 0; }
++
++// Queries [m][4 heads][128] FP32 -> [m / 4][64 pairs][4 rows][4 heads] FP16 pairs. Grid: dim3((m + 3) / 4, 4), block: 256
++__global__ void __launch_bounds__(256) k_nc_score_queries(const float * __restrict__ iq, uint32_t * __restrict__ out, int m) {
++    const int i = (int) blockIdx.y * 256 + threadIdx.x, row = (int) blockIdx.x * 4 + ((i >> 2) & 3);
++    __half2 v = __floats2half2_rn(0.0f, 0.0f);
++    if (row < m) {
++        const float * q = iq + (size_t) row * 512 + (i & 3) * 128 + (i >> 4) * 2;
++        v = __floats2half2_rn(q[0], q[1]);
++    }
++    out[(size_t) blockIdx.x * 1024 + i] = *reinterpret_cast<const uint32_t *>(&v);
++}
++
++// Scores [nb][ldc] of nb rows for the keys 0 to n - 1, 8 rows per wave.
++// Grid: dim3((nb + 63) / 64, (n + 63) / 64), block: 512. iq: from k_nc_score_queries, from a row that is a multiple of 4
++__global__ void __launch_bounds__(512) k_nc_read_score(
++        const uint32_t * __restrict__ iq, const float * __restrict__ iw,   // [nb][4] (already scaled by 1/sqrt(512))
++        const __half * __restrict__ ikc, float * __restrict__ scores, int n, int ldc, int nb) {
++    __shared__ uint4 s_key[16][SCORE_KEYS];   // eight values of a key each, part l of key k at k + l: no two lanes on one bank
++    const int tid = threadIdx.x, lane = tid & 63, p0 = (int) blockIdx.y * SCORE_KEYS;
++    const int first = (int) blockIdx.x * SCORE_ROWS + __builtin_amdgcn_readfirstlane(tid >> 6) * 8;
++    const uint4 * keys = (const uint4 *) ikc;
++    const uint4 k0 = keys[(size_t) min(p0 + (tid >> 4), n - 1) * 16 + (tid & 15)];
++    const uint4 k1 = keys[(size_t) min(p0 + (tid >> 4) + 32, n - 1) * 16 + (tid & 15)];
++    s_key[tid & 15][((tid >> 4) + (tid & 15)) & 63] = k0;
++    s_key[tid & 15][((tid >> 4) + 32 + (tid & 15)) & 63] = k1;
++    __syncthreads();
++    if (first >= nb) return;
++    const nc_scalar_sixteen q = (nc_scalar_sixteen) (iq + (size_t) first * 256);
++    float s[2][16];
++    #pragma unroll
++    for (int i = 0; i < 32; ++i) s[i >> 4][i & 15] = 0.0f;
++    nc_sixteen a = q[0], b = q[64];
++    for (int l = 0; l < 16; ++l) {
++        const uint4 key = s_key[l][(lane + l) & 63];
++        #pragma unroll
++        for (int t = 0; t < 4; ++t) {
++            const int after = (l * 4 + t + 1) & 63;   // one step ahead, the scalar cache takes its time
++            const nc_sixteen a1 = q[after], b1 = q[64 + after];
++            const uint32_t k = t == 0 ? key.x : t == 1 ? key.y : t == 2 ? key.z : key.w;
++            #pragma unroll
++            for (int h = 0; h < 16; ++h) asm("v_dot2_f32_f16 %0, %1, %2, %0" : "+v"(s[0][h]) : "v"(k), "s"(a[h]));
++            #pragma unroll
++            for (int h = 0; h < 16; ++h) asm("v_dot2_f32_f16 %0, %1, %2, %0" : "+v"(s[1][h]) : "v"(k), "s"(b[h]));
++            a = a1; b = b1;
++        }
++    }
++    const int p = p0 + lane;
++    if (p >= n) return;
++    #pragma unroll
++    for (int r = 0; r < 8; ++r) {
++        if (first + r >= nb) break;
++        const float * w = iw + (size_t) (first + r) * 4;
++        float d[4];
++        #pragma unroll
++        for (int h = 0; h < 4; ++h) d[h] = fmaxf(__half2float(__float2half_rn(s[r >> 2][(r & 3) * 4 + h])), 0.0f);
++        scores[(size_t) (first + r) * ldc + p] = fmaf(d[3], w[3], fmaf(d[2], w[2], fmaf(d[0], w[0], d[1] * w[1])));
++    }
++}
